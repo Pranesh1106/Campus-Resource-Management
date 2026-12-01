@@ -2,7 +2,9 @@ const DB = {
     users: "campusbook_users",
     resources: "campusbook_resources",
     bookings: "campusbook_bookings",
-    session: "campusbook_session"
+    complaints: "campusbook_complaints",
+    session: "campusbook_session",
+    deletedAccounts: "campusbook_deleted_accounts"
 };
 
 let currentUser = null, currentRole = "student", authMode = "login", toastTimer, slideIdx = 0, slideTimer;
@@ -27,7 +29,8 @@ function initializeDatabase() {
     const users = getData(DB.users);
     if (!users.some(u => u.role === "admin"))
         users.push({ id: "ADMIN001", name: "Administrator", email: "admin", password: "admin@123", role: "admin" });
-    if (!users.some(u => u.email === "student@campus.edu"))
+    const deletedAccounts = getData(DB.deletedAccounts);
+    if (!users.some(u => u.email === "student@campus.edu") && !deletedAccounts.includes("student@campus.edu"))
         users.push({ id: "STU001", name: "Demo Student", email: "student@campus.edu", password: "student123", studentId: "STU001", role: "student" });
     saveData(DB.users, users);
 
@@ -59,6 +62,7 @@ function initializeDatabase() {
         saveData(DB.resources, res);
     }
     if (!localStorage.getItem(DB.bookings)) saveData(DB.bookings, []);
+    if (!localStorage.getItem(DB.complaints)) saveData(DB.complaints, []);
 }
 
 function removeExpiredBookings() {
@@ -135,6 +139,15 @@ function openApplication() {
     const isAdmin = currentUser.role === "admin";
     $("adminNavigation").classList.toggle("hidden", !isAdmin);
     $("studentNavigation").classList.toggle("hidden", isAdmin);
+    // Keep the complaint shortcut directly above Logout for both roles.
+    const complaintShortcut = $("studentComplaintShortcut");
+    complaintShortcut.classList.remove("hidden");
+    complaintShortcut.innerHTML = isAdmin
+        ? '<i class="fa-regular fa-message"></i><span>Manage Complaints</span>'
+        : '<i class="fa-regular fa-message"></i><span>Raise Complaint</span>';
+    complaintShortcut.setAttribute("aria-label", isAdmin ? "Manage student complaints" : "Raise a complaint");
+    complaintShortcut.onclick = () => navigate(isAdmin ? "complaints" : "raiseComplaint");
+    $("deleteAccountBtn").classList.toggle("hidden", isAdmin);
 
     $("sidebarName").textContent = $("topName").textContent = currentUser.name;
     $("sidebarRole").textContent = isAdmin ? "Administrator" : "Student";
@@ -142,6 +155,7 @@ function openApplication() {
     $("sidebarAvatar").textContent = $("topAvatar").textContent = currentUser.name[0].toUpperCase();
 
     if (!isAdmin) $("welcomeStudent").textContent = currentUser.name.split(" ")[0];
+    renderNotifications();
     navigate(isAdmin ? "dashboard" : "studentDashboard");
 }
 
@@ -157,12 +171,50 @@ function logout() {
     showToast("Logged out successfully.");
 }
 
+function deleteStudentAccount() {
+    if (!currentUser || currentUser.role !== "student") {
+        showToast("Only a student can delete their own account.");
+        return;
+    }
+
+    const student = { ...currentUser };
+    const confirmed = confirm(
+        `Permanently delete the student account for ${student.name}?\n\n` +
+        "This will also delete this student's bookings and complaints. This cannot be undone."
+    );
+    if (!confirmed) return;
+
+    const users = getData(DB.users).filter(u => u.id !== student.id);
+    const bookings = getData(DB.bookings).filter(b => b.studentId !== student.id);
+    const complaints = getData(DB.complaints).filter(c => c.studentId !== student.id);
+    const deletedAccounts = getData(DB.deletedAccounts);
+
+    saveData(DB.users, users);
+    saveData(DB.bookings, bookings);
+    saveData(DB.complaints, complaints);
+    if (student.email === "student@campus.edu" && !deletedAccounts.includes(student.email)) {
+        deletedAccounts.push(student.email);
+        saveData(DB.deletedAccounts, deletedAccounts);
+    }
+
+    currentUser = null;
+    localStorage.removeItem(DB.session);
+    $("appSection").classList.add("hidden");
+    $("authSection").classList.remove("hidden");
+    $("authForm").reset();
+    setRole("student");
+    setAuthMode("login");
+    showToast("Your student account and its records have been deleted.");
+}
+
 /* --- NAVIGATION & RENDER ROUTING --- */
 const pageMeta = {
     dashboard: ["Dashboard", "Monitor campus resources and activities.", "admin", renderDashboard],
     resources: ["Manage Resources", "Add, update and remove campus facilities.", "admin", renderResources],
     bookings: ["Manage Bookings", "Review student booking requests.", "admin", renderAdminBookings],
     students: ["Manage Students", "View registered student accounts.", "admin", renderStudents],
+    complaints: ["Complaints", "Review and manage student complaints.", "admin", renderAdminComplaints],
+    raiseComplaint: ["Raise Complaint", "Report an issue to the campus administrator.", "student", renderMyComplaints],
     studentDashboard: ["Student Dashboard", "Welcome to your campus dashboard.", "student", renderStudentDashboard],
     browse: ["Browse Resources", "Find and book campus facilities.", "student", renderStudentResources],
     myBookings: ["My Bookings", "Track your booking requests.", "student", renderMyBookings]
@@ -441,6 +493,173 @@ function cancelBooking(id) {
     renderStudentDashboard();
     showToast("Booking cancelled successfully.");
 }
+
+/* --- STUDENT COMPLAINTS & ADMIN REVIEW --- */
+$("complaintForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    if (currentUser?.role !== "student") return;
+    const category = $("complaintCategory").value;
+    const issueDate = $("complaintIssueDate").value;
+    const subject = $("complaintSubject").value.trim();
+    const description = $("complaintDescription").value.trim();
+    if (!category || !issueDate || subject.length < 3 || description.length < 10)
+        return showToast("Complete all complaint fields and enter at least 10 characters in the details.");
+
+    const complaints = getData(DB.complaints);
+    const submittedAt = new Date();
+    complaints.push({
+        id: makeId("CMP"), studentId: currentUser.id, studentName: currentUser.name,
+        studentEmail: currentUser.email, category, subject, description, issueDate,
+        date: localDateString(), status: "Pending", adminReply: "", replyDate: "",
+        createdAt: submittedAt.toISOString()
+    });
+    saveData(DB.complaints, complaints);
+    this.reset();
+    $("complaintIssueDate").value = localDateString();
+    renderMyComplaints();
+    showToast("Your complaint has been submitted to the administrator.");
+});
+
+function formatComplaintDate(value) {
+    if (!value) return "-";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return escapeHTML(value);
+    return date.toLocaleString("en-IN", {
+        day: "2-digit", month: "short", year: "numeric",
+        hour: "2-digit", minute: "2-digit"
+    });
+}
+
+function renderMyComplaints() {
+    if (currentUser?.role !== "student") return;
+    const mine = getData(DB.complaints).filter(c => c.studentId === currentUser.id).reverse();
+    if ($("complaintIssueDate") && !$("complaintIssueDate").value) $("complaintIssueDate").value = localDateString();
+    $("myComplaintList").innerHTML = mine.length ? mine.map(c => `<tr>
+        <td>${escapeHTML(c.id)}</td>
+        <td>${escapeHTML(c.category)}</td>
+        <td>${escapeHTML(c.subject)}</td>
+        <td>${escapeHTML(c.issueDate || c.date || "-")}</td>
+        <td class="complaint-description-cell">${c.adminReply ? escapeHTML(c.adminReply) : '<span class="complaint-awaiting-reply">Awaiting admin response</span>'}</td>
+        <td>${c.replyDate ? formatComplaintDate(c.replyDate) : "-"}</td>
+        <td>${statusBadge(c.status === "Resolved" ? "Solved" : c.status)}</td>
+    </tr>`).join("") : `<tr><td colspan="7">You have not submitted any complaints yet.</td></tr>`;
+}
+
+function renderAdminComplaints() {
+    if (currentUser?.role !== "admin") return;
+    const search = ($("adminComplaintSearch")?.value || "").trim().toLowerCase();
+    const status = $("complaintStatusFilter")?.value || "";
+    const list = getData(DB.complaints).slice().reverse().filter(c => {
+        const fields = [c.id, c.studentName, c.studentEmail, c.category, c.subject, c.description, c.adminReply];
+        const currentStatus = c.status === "Resolved" ? "Solved" : (c.status || "Pending");
+        return (!status || currentStatus === status) && fields.some(v => String(v || "").toLowerCase().includes(search));
+    });
+    $("adminComplaintList").innerHTML = list.length ? list.map(c => {
+        const currentStatus = c.status === "Resolved" ? "Solved" : (c.status || "Pending");
+        return `<tr>
+        <td>${escapeHTML(c.id)}</td>
+        <td>${escapeHTML(c.studentName)}<br><small>${escapeHTML(c.studentEmail)}</small></td>
+        <td>${escapeHTML(c.category)}</td>
+        <td>${escapeHTML(c.subject)}</td>
+        <td class="complaint-description-cell">${escapeHTML(c.description)}</td>
+        <td>${escapeHTML(c.issueDate || c.date || "-")}</td>
+        <td class="complaint-reply-cell">
+            ${c.adminReply ? `<div class="complaint-existing-reply">${escapeHTML(c.adminReply)}<small>Replied: ${formatComplaintDate(c.replyDate)}</small></div>` : '<span class="complaint-awaiting-reply">No reply sent yet</span>'}
+            <textarea id="complaintReply-${escapeHTML(c.id)}" rows="2" maxlength="1000" placeholder="Write a reply to the student...">${escapeHTML(c.adminReply || "")}</textarea>
+            <button type="button" class="complaint-reply-btn" onclick="saveComplaintReply('${escapeHTML(c.id)}')"><i class="fa-solid fa-paper-plane"></i> ${c.adminReply ? "Update Reply" : "Send Reply"}</button>
+        </td>
+        <td><select class="complaint-status-select" aria-label="Complaint status" onchange="updateComplaintStatus('${escapeHTML(c.id)}', this.value)">
+            <option value="Pending" ${currentStatus === "Pending" ? "selected" : ""}>Pending</option>
+            <option value="Solved" ${currentStatus === "Solved" ? "selected" : ""}>Solved</option>
+        </select></td>
+    </tr>`;
+    }).join("") : `<tr><td colspan="8">No complaints found.</td></tr>`;
+}
+
+function saveComplaintReply(id) {
+    if (currentUser?.role !== "admin") return;
+    const input = $("complaintReply-" + id);
+    const reply = input?.value.trim() || "";
+    if (reply.length < 2) return showToast("Please write a reply before sending.");
+
+    const complaints = getData(DB.complaints);
+    const complaint = complaints.find(c => c.id === id);
+    if (!complaint) return showToast("Complaint not found.");
+    complaint.adminReply = reply;
+    complaint.replyDate = new Date().toISOString();
+    complaint.repliedBy = currentUser.name;
+    saveData(DB.complaints, complaints);
+    renderAdminComplaints();
+    showToast("Reply sent. The student can view it in Notifications.");
+}
+
+function updateComplaintStatus(id, status) {
+    if (currentUser?.role !== "admin" || !["Pending", "Solved"].includes(status)) return;
+    const complaints = getData(DB.complaints);
+    const complaint = complaints.find(c => c.id === id);
+    if (!complaint) return showToast("Complaint not found.");
+    complaint.status = status;
+    complaint.updatedAt = new Date().toISOString();
+    saveData(DB.complaints, complaints);
+    renderAdminComplaints();
+    showToast(`Complaint marked ${status.toLowerCase()}.`);
+}
+
+function notificationReadKey() {
+    return currentUser ? `campusbook_read_replies_${currentUser.id}` : "campusbook_read_replies_guest";
+}
+
+function getStudentReplyNotifications() {
+    if (currentUser?.role !== "student") return [];
+    return getData(DB.complaints).filter(c => c.studentId === currentUser.id && c.adminReply)
+        .sort((a, b) => new Date(b.replyDate || 0) - new Date(a.replyDate || 0));
+}
+
+function renderNotifications() {
+    const replies = getStudentReplyNotifications();
+    const readIds = getData(notificationReadKey(), []);
+    const unread = replies.filter(c => !readIds.includes(c.id));
+    const count = $("notificationCount");
+    if (count) {
+        count.textContent = unread.length > 9 ? "9+" : String(unread.length);
+        count.classList.toggle("hidden", unread.length === 0);
+    }
+    const list = $("notificationList");
+    if (!list) return;
+    list.innerHTML = replies.length ? replies.map(c => `<article class="notification-item ${readIds.includes(c.id) ? "read" : "unread"}">
+        <div class="notification-item-icon"><i class="fa-solid fa-reply"></i></div>
+        <div class="notification-item-content">
+            <strong>Admin replied: ${escapeHTML(c.subject)}</strong>
+            <p>${escapeHTML(c.adminReply)}</p>
+            <small>${formatComplaintDate(c.replyDate)} · ${escapeHTML(c.status === "Resolved" ? "Solved" : (c.status || "Pending"))}</small>
+        </div>
+    </article>`).join("") : '<div class="notification-empty">No Notification</div>';
+}
+
+function toggleNotifications() {
+    const panel = $("notificationPanel"), button = $("notificationToggle");
+    if (!panel || !button) return;
+    const willOpen = panel.classList.contains("hidden");
+    panel.classList.toggle("hidden", !willOpen);
+    button.setAttribute("aria-expanded", String(willOpen));
+    if (willOpen && currentUser?.role === "student") markNotificationsRead();
+}
+
+function markNotificationsRead() {
+    if (currentUser?.role === "student") {
+        const ids = getStudentReplyNotifications().map(c => c.id);
+        saveData(notificationReadKey(), ids);
+    }
+    renderNotifications();
+}
+
+document.addEventListener("click", e => {
+    const wrap = document.querySelector(".notification-wrap");
+    if (wrap && !wrap.contains(e.target)) {
+        $("notificationPanel")?.classList.add("hidden");
+        $("notificationToggle")?.setAttribute("aria-expanded", "false");
+    }
+});
 
 $("bookingModal").addEventListener("click", e => { if (e.target === e.currentTarget) closeBookingModal(); });
 

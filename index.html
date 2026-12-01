@@ -17,7 +17,7 @@
 <div class="auth-left auth-slideshow">
 
     <div class="brand light-brand">
-        <i class="fa-solid fa-building-columns"></i>
+        <img src="images/logo.png" alt="Campus academic crest" class="campus-brand-logo">
         <span>Campus</span>
     </div>
 
@@ -139,7 +139,7 @@
 
         <div class="sidebar-brand">
             <div class="brand-icon">
-                <i class="fa-solid fa-building-columns"></i>
+                <img src="images/logo.png" alt="Campus academic crest" class="campus-brand-logo">
             </div>
             <div>
                 <h2>Campus</h2>
@@ -204,6 +204,14 @@
         </div>
 
         <div class="sidebar-bottom">
+            <button id="studentComplaintShortcut" class="complaint-shortcut" onclick="navigate('raiseComplaint')">
+                <i class="fa-regular fa-message"></i>
+                <span>Raise Complaint</span>
+            </button>
+            <button id="deleteAccountBtn" class="delete-account-btn hidden" onclick="deleteStudentAccount()">
+                <i class="fa-solid fa-user-xmark"></i>
+                <span>Delete My Account</span>
+            </button>
             <button class="logout-btn" onclick="logout()">
                 <i class="fa-solid fa-right-from-bracket"></i>
                 <span>Logout</span>
@@ -226,9 +234,19 @@
                     <span id="currentDate"></span>
                 </div>
 
-                <button class="topbar-icon" onclick="showToast('You are all caught up!')">
-                    <i class="fa-regular fa-bell"></i>
-                </button>
+                <div class="notification-wrap">
+                    <button class="topbar-icon notification-toggle" id="notificationToggle" type="button" onclick="toggleNotifications()" aria-label="Notifications" aria-expanded="false">
+                        <i class="fa-regular fa-bell"></i>
+                        <span id="notificationCount" class="notification-count hidden">0</span>
+                    </button>
+                    <div id="notificationPanel" class="notification-panel hidden">
+                        <div class="notification-panel-header">
+                            <strong>Notifications</strong>
+                            <button type="button" onclick="markNotificationsRead()">Mark all read</button>
+                        </div>
+                        <div id="notificationList" class="notification-list"></div>
+                    </div>
+                </div>
 
                 <div class="topbar-profile">
                     <div class="avatar" id="topAvatar">A</div>
@@ -290,9 +308,6 @@
                     <p>Add, update and remove campus facilities.</p>
                 </div>
 
-                <button class="primary-btn" onclick="openResourceForm()">
-                    <i class="fa-solid fa-plus"></i> Add New Resource
-                </button>
             </div>
 
             <div class="resource-toolbar">
@@ -312,6 +327,10 @@
                     <option value="Equipment">Equipment</option>
                     <option value="Other">Other</option>
                 </select>
+
+                <button class="primary-btn resource-add-btn" type="button" onclick="openResourceForm()">
+                    <i class="fa-solid fa-plus"></i> Add New Resource
+                </button>
             </div>
 
             <div id="resourceFormPanel" class="resource-form-panel hidden">
@@ -447,6 +466,33 @@
 
         </section>
 
+        <section id="page-complaints" class="page hidden">
+            <div class="page-heading">
+                <div>
+                    <h1>Student Complaints</h1>
+                    <p>Review issues reported by students and update their status.</p>
+                </div>
+            </div>
+            <div class="resource-toolbar">
+                <div class="search-box">
+                    <i class="fa-solid fa-magnifying-glass"></i>
+                    <input type="search" id="adminComplaintSearch" placeholder="Search complaints..." oninput="renderAdminComplaints()">
+                </div>
+                <select class="filter-select" id="complaintStatusFilter" onchange="renderAdminComplaints()">
+                    <option value="">All</option>
+                    <option value="Pending">Pending</option>
+                    <option value="Solved">Solved</option>
+                    <option value="Rejected">Rejected</option>
+                </select>
+            </div>
+            <div class="resource-table-container">
+                <table>
+                    <thead><tr><th>Complaint ID</th><th>Student</th><th>Category</th><th>Subject</th><th>Description</th><th>Issue Date</th><th>Admin Reply</th><th>Status</th></tr></thead>
+                    <tbody id="adminComplaintList"></tbody>
+                </table>
+            </div>
+        </section>
+
         <section id="page-students" class="page hidden">
 
             <div class="page-heading">
@@ -543,6 +589,56 @@
 
             <div id="studentResourceList" class="resource-grid"></div>
 
+        </section>
+
+        <section id="page-raiseComplaint" class="page hidden">
+            <div class="page-heading">
+                <div>
+                    <h1>Raise a Complaint</h1>
+                    <p>Report any issue related to campus resources or facilities to the administrator.</p>
+                </div>
+            </div>
+            <div class="complaint-layout">
+                <div class="complaint-form-card">
+                    <div class="complaint-card-heading">
+                        <div class="complaint-icon"><i class="fa-solid fa-headset"></i></div>
+                        <div><h3>Submit Your Issue</h3><p>Provide the details below so the admin can review it.</p></div>
+                    </div>
+                    <form id="complaintForm">
+                        <div class="form-group">
+                            <label for="complaintCategory">Complaint Category *</label>
+                            <select id="complaintCategory" required>
+                                <option value="">Select</option>
+                                <option>Resource / Lab Issue</option>
+                                <option>Booking Issue</option>
+                                <option>Facility Maintenance</option>
+                                <option>Technical Issue</option>
+                                <option>Other</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="complaintIssueDate">Date of Issue *</label>
+                            <input type="date" id="complaintIssueDate" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="complaintSubject">Subject *</label>
+                            <input type="text" id="complaintSubject" maxlength="100" placeholder="Briefly describe the issue" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="complaintDescription">Complaint Details *</label>
+                            <textarea id="complaintDescription" rows="5" maxlength="1000" placeholder="Explain the issue in detail..." required></textarea>
+                        </div>
+                        <button type="submit" class="primary-btn"><i class="fa-solid fa-paper-plane"></i> Submit Complaint</button>
+                    </form>
+                </div>
+            </div>
+            <div class="page-heading complaint-history-heading"><div><h2>My Complaints</h2><p>Track the complaints you have submitted.</p></div></div>
+            <div class="resource-table-container">
+                <table>
+                    <thead><tr><th>Complaint ID</th><th>Category</th><th>Subject</th><th>Issue Date</th><th>Admin Reply</th><th>Reply Date</th><th>Status</th></tr></thead>
+                    <tbody id="myComplaintList"></tbody>
+                </table>
+            </div>
         </section>
 
         <section id="page-myBookings" class="page hidden">
